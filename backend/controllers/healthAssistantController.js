@@ -50,6 +50,23 @@ Punjabi:
 3. ਬੁਖਾਰ ਵੱਧ ਹੋਣ 'ਤੇ **ਪੈਰਾਸਿਟਾਮੋਲ** ਲਵੋ।
 `;
 
+// Helper function for retrying with exponential backoff
+const retryWithBackoff = async (fn, maxRetries = 3, baseDelay = 1000) => {
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    try {
+      return await fn();
+    } catch (error) {
+      if (error.status === 503 && attempt < maxRetries - 1) {
+        const delay = baseDelay * Math.pow(2, attempt);
+        console.log(`Attempt ${attempt + 1} failed with 503. Retrying in ${delay}ms...`);
+        await new Promise(resolve => setTimeout(resolve, delay));
+      } else {
+        throw error;
+      }
+    }
+  }
+};
+
 /**
  * POST /api/health-assistant/chat
  * Body: { message: string, language?: 'en' | 'hi' | 'pa' }
@@ -76,10 +93,15 @@ const chatWithAssistant = async (req, res) => {
       systemInstruction: SYSTEM_INSTRUCTION,
     });
 
-    const result = await aiModel.generateContent({
-      contents: [{ role: 'user', parts: [{ text: userMessageForModel }] }],
-      generationConfig: { temperature: 0.7, maxOutputTokens: 500 },
-    });
+    const generateContent = async () => {
+      const result = await aiModel.generateContent({
+        contents: [{ role: 'user', parts: [{ text: userMessageForModel }] }],
+        generationConfig: { temperature: 0.7, maxOutputTokens: 500 },
+      });
+      return result;
+    };
+
+    const result = await retryWithBackoff(generateContent, 3, 1000);
 
     const response = result.response;
     const text = response.text();
